@@ -4,3 +4,4 @@ annotations.md
 .DS_Store
 .vercel/
 *.log
+.vercel
