@@ -1,0 +1,7 @@
+node_modules
+annotations.jsonl
+annotations.md
+.DS_Store
+server.py
+*.log
+.git

@@ -1,0 +1,16 @@
+{
+  "name": "sticker-vault",
+  "version": "1.0.0",
+  "description": "A Matter.js physics toy: tap a sticker and it multiplies into copies that tumble and bounce — like the cursed vault. Tap the copies to multiply them too.",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "devDependencies": {
+    "agentation": "^3.0.2"
+  }
+}

@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+<title>Sticker Vault</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0b0712; }
+  body {
+    background:
+      radial-gradient(120% 90% at 50% -10%, #2a1f4d 0%, #14092a 45%, #0b0712 100%);
+    font-family: -apple-system, system-ui, sans-serif;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: none;
+  }
+  #stage { position: fixed; inset: 0; }
+  .hud {
+    position: fixed; left: 50%; top: 18px; transform: translateX(-50%);
+    display: flex; gap: 14px; align-items: center;
+    color: #cdbff0; font-size: 13px; font-weight: 500; letter-spacing: .02em;
+    background: rgba(20,9,42,.55); border: 1px solid rgba(157,124,240,.25);
+    padding: 8px 14px; border-radius: 999px; backdrop-filter: blur(8px);
+    user-select: none; pointer-events: none; z-index: 10;
+  }
+  .hud b { color: #f9f9f9; font-variant-numeric: tabular-nums; }
+  .hud button {
+    pointer-events: auto; cursor: pointer; font: inherit; color: #cdbff0;
+    background: transparent; border: 1px solid rgba(157,124,240,.35);
+    padding: 3px 10px; border-radius: 999px; transition: .15s;
+  }
+  .hud button:hover { color: #fff; border-color: rgba(157,124,240,.7); }
+  .hint {
+    position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%);
+    color: #8d7bc0; font-size: 12px; user-select: none; pointer-events: none;
+    z-index: 10; transition: opacity .4s; text-align: center;
+  }
+</style>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+  <div class="hud">
+    <span>Stickers <b id="count">0</b></span>
+    <button id="reset">reset</button>
+  </div>
+  <div class="hint" id="hint">tap a sticker — it multiplies</div>
+
+<!-- agentation: visual-feedback toolbar (React peer deps supplied via import map) -->
+<script type="importmap">
+{
+  "imports": {
+    "react": "https://esm.sh/react@18.3.1",
+    "react-dom": "https://esm.sh/react-dom@18.3.1?external=react",
+    "react-dom/client": "https://esm.sh/react-dom@18.3.1/client?external=react",
+    "react/jsx-runtime": "https://esm.sh/react@18.3.1/jsx-runtime"
+  }
+}
+</script>
+<!-- agentation's bundle reads process.env.NODE_ENV (a Node global). Shim it for the browser. -->
+<script>window.process = window.process || { env: { NODE_ENV: "production" } };</script>
+<script type="module">
+  import { createElement } from "react";
+  import { createRoot } from "react-dom/client";
+  import { Agentation } from "/public/vendor/agentation.mjs";
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+
+  // Mirror every annotation event to the local sink (server.py) so it lands
+  // in annotations.jsonl / annotations.md, where the agent can read it.
+  const sink = (type) => (payload, extra) =>
+    fetch("/__annotations", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ type, payload, extra })
+    }).catch(() => {});
+
+  createRoot(host).render(createElement(Agentation, {
+    onAnnotationAdd: sink("add"),
+    onAnnotationUpdate: sink("update"),
+    onAnnotationDelete: sink("delete"),
+    onAnnotationsClear: sink("clear"),
+    onCopy: (markdown) => sink("copy")({ markdown }),
+    onSubmit: (output, annotations) => sink("submit")({ markdown: output, annotations })
+  }));
+</script>
+
+<script src="https://cdn.jsdelivr.net/npm/matter-js@0.19.0/build/matter.min.js"></script>
+<script>
+const {
+  Engine, Render, Runner, World, Bodies, Body, Composite,
+  Mouse, MouseConstraint, Events, Common
+} = Matter;
+
+// ---- tunables ----------------------------------------------------------
+const STICKER_SRC = "public/head.png?v=4"; // produced by make_sticker.py (bump ?v= when re-cut)
+const SPAWN_PER_CLICK = 5;     // how many copies each click births
+const BASE_SIZE = 120;         // px diameter of the first sticker
+const MIN_SIZE = 38;           // children shrink a bit, never below this
+const MAX_BODIES = 600;        // safety cap so it stays playable
+// -----------------------------------------------------------------------
+
+const canvas = document.getElementById("stage");
+const countEl = document.getElementById("count");
+const hintEl = document.getElementById("hint");
+
+let W = window.innerWidth, H = window.innerHeight;
+const engine = Engine.create();
+engine.gravity.y = 0;   // no gravity — stickers stay suspended in midair
+engine.gravity.x = 0;
+const world = engine.world;
+
+const render = Render.create({
+  canvas, engine,
+  options: { width: W, height: H, wireframes: false, background: "transparent", pixelRatio: window.devicePixelRatio || 1 }
+});
+Render.run(render);
+const runner = Runner.create();
+Runner.run(runner, engine);
+
+// walls (floor + sides + ceiling) keep stickers on screen
+let walls = [];
+function buildWalls() {
+  Composite.remove(world, walls);
+  const t = 200;
+  walls = [
+    Bodies.rectangle(W/2, H + t/2, W + t*2, t, { isStatic: true }),       // floor
+    Bodies.rectangle(W/2, -t/2, W + t*2, t, { isStatic: true }),         // ceiling (at top edge)
+    Bodies.rectangle(-t/2, H/2, t, H*3, { isStatic: true }),              // left
+    Bodies.rectangle(W + t/2, H/2, t, H*3, { isStatic: true }),           // right
+  ];
+  walls.forEach(w => { w.render.visible = false; });
+  Composite.add(world, walls);
+}
+buildWalls();
+
+// sticker texture: load once, learn its aspect ratio
+const tex = new Image();
+let texReady = false, texAspect = 1;
+tex.onload = () => { texReady = true; texAspect = tex.naturalWidth / tex.naturalHeight; seed(); };
+tex.onerror = () => { /* missing asset: fall back to a circle so the page still works */ seed(); };
+tex.src = STICKER_SRC;
+
+let stickers = new Set();
+
+function makeSticker(x, y, size, vx = 0, vy = 0) {
+  if (stickers.size >= MAX_BODIES) return null;
+  // `size` = sticker WIDTH. Keep the sprite's real aspect ratio (uniform scale)
+  // so the antenna/star poke out above the round collider instead of squishing.
+  const scale = texReady ? size / tex.naturalWidth : 1;
+  const r = size / 2;  // collider hugs the helmet; antenna sticks out, that's fine
+  const b = Bodies.circle(x, y, r, {
+    restitution: 0.55,
+    friction: 0.05,
+    frictionAir: 0.005,
+    density: 0.0014,
+    render: texReady
+      ? { sprite: { texture: STICKER_SRC, xScale: scale, yScale: scale } }
+      : { fillStyle: Common.choose(["#b59cf0","#7ad0ff","#ff6fd8"]) }
+  });
+  b.plugin = { size };
+  Body.setVelocity(b, { x: vx, y: vy });
+  Body.setAngularVelocity(b, (Math.random() - 0.5) * 0.2);
+  Composite.add(world, b);
+  stickers.add(b);
+  return b;
+}
+
+function multiply(parent) {
+  const { x, y } = parent.position;
+  const childSize = Math.max(MIN_SIZE, parent.plugin.size * 0.82);
+  // Copies propagate along the vertical axis: alternating up (-y) and down (+y),
+  // stepping further out each pair. No gravity, so they coast and stay suspended.
+  for (let i = 0; i < SPAWN_PER_CLICK; i++) {
+    const dir = i % 2 === 0 ? -1 : 1;          // -1 = up (-y), +1 = down (+y)
+    const rank = Math.floor(i / 2) + 1;        // 1st pair near, later pairs further
+    const speed = (5 + Math.random() * 5) * dir;
+    makeSticker(
+      x + (Math.random() - 0.5) * 6,           // tiny horizontal jitter only
+      y + dir * rank * childSize * 0.7,        // stack out along the vertical axis
+      childSize,
+      (Math.random() - 0.5) * 1.2,             // minimal sideways drift
+      speed                                    // launch straight up / down
+    );
+  }
+  updateCount();
+}
+
+function seed() {
+  makeSticker(W/2, H / 2, BASE_SIZE, 0, 0);
+  updateCount();
+}
+
+function updateCount() { countEl.textContent = stickers.size; }
+
+// mouse / touch: dragging is enabled, and a *click* (no drag) multiplies.
+const mouse = Mouse.create(canvas);
+mouse.pixelRatio = window.devicePixelRatio || 1;
+const mc = MouseConstraint.create(engine, {
+  mouse,
+  constraint: { stiffness: 0.2, render: { visible: false } }
+});
+Composite.add(world, mc);
+render.mouse = mouse;
+
+let downAt = null, downBody = null;
+Events.on(mc, "mousedown", () => {
+  downBody = mc.body;
+  downAt = { x: mouse.position.x, y: mouse.position.y };
+});
+Events.on(mc, "mouseup", () => {
+  if (downBody && downAt) {
+    const dx = mouse.position.x - downAt.x;
+    const dy = mouse.position.y - downAt.y;
+    if (dx*dx + dy*dy < 64 && stickers.has(downBody)) {  // moved < 8px => a tap
+      multiply(downBody);
+      if (hintEl) hintEl.style.opacity = "0";
+    }
+  }
+  downBody = null; downAt = null;
+});
+
+document.getElementById("reset").addEventListener("click", () => {
+  stickers.forEach(s => Composite.remove(world, s));
+  stickers.clear();
+  if (hintEl) hintEl.style.opacity = "1";
+  seed();
+});
+
+window.addEventListener("resize", () => {
+  W = window.innerWidth; H = window.innerHeight;
+  render.canvas.width = W; render.canvas.height = H;
+  render.options.width = W; render.options.height = H;
+  Render.lookAt(render, { min: { x: 0, y: 0 }, max: { x: W, y: H } });
+  buildWalls();
+});
+</script>
+</body>
+</html>
