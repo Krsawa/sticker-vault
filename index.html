@@ -92,11 +92,11 @@ const {
 } = Matter;
 
 // ---- tunables ----------------------------------------------------------
-const STICKER_SRC = "public/head.png?v=4"; // produced by make_sticker.py (bump ?v= when re-cut)
+const STICKER_SRC = "public/card.png?v=2"; // produced by make_card.py (bump ?v= when re-made)
 const SPAWN_PER_CLICK = 5;     // how many copies each click births
-const BASE_SIZE = 120;         // px diameter of the first sticker
-const MIN_SIZE = 38;           // children shrink a bit, never below this
-const MAX_BODIES = 600;        // safety cap so it stays playable
+const BASE_SIZE = 168;         // px WIDTH of the first card (height follows 3:4 ratio)
+const MIN_SIZE = 76;           // children shrink a bit, never below this
+const MAX_BODIES = 400;        // safety cap so it stays playable (cards are big)
 // -----------------------------------------------------------------------
 
 const canvas = document.getElementById("stage");
@@ -144,15 +144,17 @@ let stickers = new Set();
 
 function makeSticker(x, y, size, vx = 0, vy = 0) {
   if (stickers.size >= MAX_BODIES) return null;
-  // `size` = sticker WIDTH. Keep the sprite's real aspect ratio (uniform scale)
-  // so the antenna/star poke out above the round collider instead of squishing.
+  // `size` = card WIDTH; height follows the card's aspect ratio so the portrait
+  // isn't squished. Body is a rounded rectangle that tumbles like a card.
+  const aspect = texReady ? texAspect : 0.758;   // w/h of the card art
+  const wpx = size, hpx = size / aspect;
   const scale = texReady ? size / tex.naturalWidth : 1;
-  const r = size / 2;  // collider hugs the helmet; antenna sticks out, that's fine
-  const b = Bodies.circle(x, y, r, {
-    restitution: 0.55,
+  const b = Bodies.rectangle(x, y, wpx, hpx, {
+    chamfer: { radius: wpx * 0.07 },             // rounded corners match the card
+    restitution: 0.5,
     friction: 0.05,
-    frictionAir: 0.005,
-    density: 0.0014,
+    frictionAir: 0.006,
+    density: 0.0012,
     render: texReady
       ? { sprite: { texture: STICKER_SRC, xScale: scale, yScale: scale } }
       : { fillStyle: Common.choose(["#b59cf0","#7ad0ff","#ff6fd8"]) }
